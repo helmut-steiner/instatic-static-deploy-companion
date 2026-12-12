@@ -1,0 +1,9 @@
+.git
+.env
+config
+state
+plugin
+__pycache__
+.pytest_cache
+tests
+*.zip

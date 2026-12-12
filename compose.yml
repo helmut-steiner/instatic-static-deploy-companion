@@ -1,0 +1,27 @@
+services:
+  deploy:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - "${INSTATIC_UPLOADS_DIR:?Set the host uploads directory}:/instatic/uploads:ro"
+      - "./config:/config:ro"
+      - deploy_state:/state
+    networks: [instatic]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  deploy_state:
+networks:
+  instatic:
+    external: true
+    name: "${INSTATIC_NETWORK:?Set the existing Instatic Docker network name}"

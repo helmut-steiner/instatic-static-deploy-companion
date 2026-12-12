@@ -1,0 +1,23 @@
+{
+  "uploads_dir": "/instatic/uploads",
+  "source_url": "http://app:3001",
+  "public_origin": "https://www.example.com",
+  "automatic": false,
+  "poll_seconds": 5,
+  "settle_seconds": 15,
+  "api_token_file": "/config/api-token.txt",
+  "api_port": 8787,
+  "profiles": [
+    {
+      "id": "production",
+      "protocol": "sftp",
+      "host": "sftp.example.com",
+      "port": 22,
+      "username": "your-user",
+      "password_file": "/config/sftp-password.txt",
+      "known_hosts": "/config/known_hosts",
+      "remote_root": "/html",
+      "delete_managed": false
+    }
+  ]
+}

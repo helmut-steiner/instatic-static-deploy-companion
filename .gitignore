@@ -1,0 +1,15 @@
+# Local configuration and hosting credentials
+.env
+.env.*
+!.env.example
+config/*
+!config/deploy.example.json
+!config/Caddyfile.example
+state/
+preview/
+*.pem
+*.key
+*.zip
+__pycache__/
+.pytest_cache/
+.venv/

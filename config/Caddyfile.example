@@ -1,0 +1,11 @@
+# Optional. Run Caddy on the same host as the companion; DNS must point to it.
+# Only expose these two endpoints. The companion authenticates each request.
+deploy.example.com {
+    @api path /deploy /status
+    handle @api {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle {
+        respond 404
+    }
+}
