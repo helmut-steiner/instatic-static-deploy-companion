@@ -1,5 +1,17 @@
 # Instatic Static Deploy Companion
 
+## Local Docker integration · 0.3.0 (experimental)
+
+With the matching local plugin installed, add the service from compose.local.example.yaml to your Instatic Compose project. Adjust the build context and bind paths for your checkout. The CMS service name must be instatic and its internal port 3001. Keep the network private. The output folder must be writable by UID 10001. Only the site subfolder is for publication. The parent contains private state and a pairing key.
+
+The local process checks the plugin every 10 seconds, pauses on settings failure, and exports published content only. Inspect status.json for file sources and warnings, and effective-settings.json for non-secret settings. For remote transfers, enter the contents of pairing-key.txt into the plugin's pairing field. Restrict access to this file. The paired transfer configuration crosses the private Docker network over HTTP. Leave remote uploads off during setup.
+
+On each export, valid CMS files take precedence. Fallbacks use the public origin for sitemap links and the configured robots rules. A CMS sitemap index is accepted. Standard square PNG favicons up to 256 px and ICO files work with Python alone. Pillow adds resizing and common raster formats. SVG rasterization is unsupported. Missing optional files produce warnings. Missing required assets still stop the export. If a previously uploaded file disappears, remote removal depends on the managed deletion option.
+
+## Standalone CLI and webhook service · legacy configuration
+
+The following instructions apply to deploy.py directly.
+
 **Experimental — v0.1.0, first draft. Not production-ready.**
 
 > This is an independent, unofficial integration, not affiliated with or endorsed by Instatic. Only local tests with simulated targets have been completed. The Docker build, real Instatic integration, FTP/FTPS/SFTP transfers, and Apache hosting have not been verified. Use an isolated staging site and dedicated test account; do not deploy production or sensitive content. Review the source and verify the exported website before enabling automatic deployment.

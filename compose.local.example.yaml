@@ -1,0 +1,27 @@
+services:
+  deploy:
+    build: ./companion
+    entrypoint: []
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m,mode=1777
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python", "-Bu", "local_preview.py"]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./companion/deploy.py:/app/deploy.py:ro
+      - ./companion/local_preview.py:/app/local_preview.py:ro
+      - ./storage/uploads:/instatic/uploads:ro
+      - ./static-output:/output
+    depends_on:
+      - instatic
+    healthcheck:
+      test: ["CMD", "python", "-Bc", "import urllib.request as r; r.urlopen('http://127.0.0.1:8787/',timeout=4).close()"]
+      interval: 30s
+      timeout: 6s
+      retries: 3

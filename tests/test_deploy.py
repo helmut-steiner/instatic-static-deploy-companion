@@ -75,6 +75,47 @@ class ExportTests(unittest.TestCase):
     def test_extra_public_file(self):
         self.page('index.html',b'<html>hi</html>'); self.asset('/robots.txt',b'User-agent: *','text/plain'); self.assertIn('robots.txt',self.export(extra_files=['/robots.txt']))
 
+    def test_optional_generation_then_cms_precedence(self):
+        import base64
+        png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+        self.page('index.html',b'<link rel="icon" href="/uploads/logo.png">')
+        self.page('private.html',b'<meta content="follow, NOINDEX" name="robots">')
+        self.page('news/index.html',b'<h1>News</h1>')
+        self.page('more & more.html',b'<h1>More</h1>')
+        self.asset('/uploads/logo.png',png,'image/png')
+        x=d.Exporter(self.origin,self.uploads,'https://example.org',d.OPTIONAL,'User-agent: *\nDisallow: /test')
+        result=x.export(self.out)
+        self.assertIn('private.html',result)
+        self.assertEqual(set(x.sources.values()),{'generated'})
+        self.assertEqual((self.out/'robots.txt').read_text(),'User-agent: *\nDisallow: /test\n\nSitemap: https://example.org/sitemap.xml\n')
+        tree=d.ET.parse(self.out/'sitemap.xml')
+        self.assertEqual([e.text for e in tree.findall('.//{*}loc')],['https://example.org/','https://example.org/more%20&%20more','https://example.org/news/'])
+        ico=(self.out/'favicon.ico').read_bytes()
+        self.assertTrue(d.valid_ico(ico))
+        self.assertEqual(ico[22:],png)
+        cms={'robots.txt':b'User-agent: *\nDisallow: /','sitemap.xml':b'<sitemapindex/>','favicon.ico':ico}
+        for name,value in cms.items(): self.asset('/'+name,value,'application/octet-stream')
+        other=self.root/'next'
+        x.export(other)
+        self.assertEqual(set(x.sources.values()),{'cms'})
+        self.assertFalse(x.warnings)
+        for name,value in cms.items(): self.assertEqual((other/name).read_bytes(),value)
+
+    def test_missing_optional_icon_and_invalid_sitemap(self):
+        self.page('index.html',b'<link rel="icon" href="/uploads/gone.png">')
+        self.asset('/sitemap.xml',b'<html>not found</html>','text/html')
+        x=d.Exporter(self.origin,self.uploads,None,d.OPTIONAL)
+        result=x.export(self.out)
+        self.assertNotIn('favicon.ico',result)
+        self.assertEqual(x.sources['favicon.ico'],'skipped')
+        self.assertEqual(x.sources['sitemap.xml'],'generated')
+        self.assertTrue(x.warnings)
+
+    def test_no_duplicate_sitemap_directive(self):
+        self.page('index.html',b'Home')
+        self.export(extra_files=d.OPTIONAL,robots_rules='User-agent: *\nSitemap: https://example.com/custom.xml')
+        self.assertEqual((self.out/'robots.txt').read_text().count('Sitemap:'),1)
+
 class FakeRemote:
     def __init__(self,ops): self.ops=ops
     def __enter__(self): return self
