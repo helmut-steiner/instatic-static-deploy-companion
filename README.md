@@ -1,12 +1,20 @@
 # Instatic Static Deploy Companion
 
-## Local Docker integration · 0.3.0 (experimental)
+## Local Docker integration · 0.4.0 (experimental)
 
 With the matching local plugin installed, add the service from compose.local.example.yaml to your Instatic Compose project. Adjust the build context and bind paths for your checkout. The CMS service name must be instatic and its internal port 3001. Keep the network private. The output folder must be writable by UID 10001. Only the site subfolder is for publication. The parent contains private state and a pairing key.
 
 The local process checks the plugin every 10 seconds, pauses on settings failure, and exports published content only. Inspect status.json for file sources and warnings, and effective-settings.json for non-secret settings. For remote transfers, enter the contents of pairing-key.txt into the plugin's pairing field. Restrict access to this file. The paired transfer configuration crosses the private Docker network over HTTP. Leave remote uploads off during setup.
 
 On each export, valid CMS files take precedence. Fallbacks use the public origin for sitemap links and the configured robots rules. A CMS sitemap index is accepted. Standard square PNG favicons up to 256 px and ICO files work with Python alone. Pillow adds resizing and common raster formats. SVG rasterization is unsupported. Missing optional files produce warnings. Missing required assets still stop the export. If a previously uploaded file disappears, remote removal depends on the managed deletion option.
+
+### Test a connection without deploying
+
+Open **Plugins > Static Deploy Companion > Settings** and fill in the transfer fields and companion pairing key. Leave uploads off during setup. Press **Test connection** before saving. This checks the current dialog values, even if automatic export and upload are both off. It does not save edits, queue an export, or check write permissions. A separate scheduled deployment already enabled in the saved settings is unaffected.
+
+The test logs in and checks access to the existing destination directory. FTP/explicit FTPS uses CWD. SFTP verifies the host key, checks each directory component, then changes directory. SFTP requires the Paramiko image and a verified known_hosts entry. No remote file or directory is created, modified, or deleted. Plain FTP requires explicit opt-in and sends credentials in clear text.
+
+Only CMS users with plugins.configure can start a check and read its result. The request remains in plugin memory for up to 25 seconds while awaiting pickup. Only a companion presenting the matching key can claim it. After pickup, the plugin discards the draft credentials and waits up to 60 seconds for an authenticated result code. The settings poll normally takes up to 10 seconds. Keep the dialog open to see the result. Enter fresh credentials when changing servers, protocol, username, port, SSH host verification or pairing key. No saved password or private key is returned to the browser.
 
 ## Standalone CLI and webhook service · legacy configuration
 

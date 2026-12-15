@@ -349,10 +349,18 @@ class Exporter:
 
 class FTPRemote:
     def __init__(self,p):
-        protocol=p['protocol']; self.ftp=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) if protocol=='ftps' else ftplib.FTP(timeout=30)
-        self.ftp.connect(p['host'],int(p.get('port',21))); self.ftp.login(p['username'],secret(p))
-        if protocol=='ftps': self.ftp.prot_p()
-        self.ftp.set_pasv(p.get('passive',True))
+        protocol=p['protocol']
+        timeout=p.get('_timeout',30)
+        self.ftp=(ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=timeout)
+                  if protocol=='ftps' else ftplib.FTP(timeout=timeout))
+        try:
+            self.ftp.connect(p['host'],int(p.get('port',21)))
+            self.ftp.login(p['username'],secret(p))
+            if protocol=='ftps': self.ftp.prot_p()
+            self.ftp.set_pasv(p.get('passive',True))
+        except Exception:
+            self.ftp.close()
+            raise
     def __enter__(self): return self
     def __exit__(self,*args):
         try: self.ftp.quit()
@@ -384,13 +392,28 @@ class FTPRemote:
 class SFTPRemote:
     def __init__(self,p):
         import paramiko
-        self.ssh=paramiko.SSHClient(); self.ssh.load_host_keys(p['known_hosts']); self.ssh.set_missing_host_key_policy(paramiko.RejectPolicy())
-        kwargs={'hostname':p['host'],'port':int(p.get('port',22)),'username':p['username'],'timeout':20,'banner_timeout':20,'auth_timeout':20,'allow_agent':False,'look_for_keys':False}
-        if p.get('key_file'): kwargs['key_filename']=p['key_file']; kwargs['passphrase']=secret(p,optional=True)
-        else: kwargs['password']=secret(p)
-        self.ssh.connect(**kwargs); self.sftp=self.ssh.open_sftp(); self.sftp.get_channel().settimeout(30)
+        timeout=p.get('_timeout',20)
+        self.ssh=paramiko.SSHClient()
+        try:
+            self.ssh.load_host_keys(p['known_hosts'])
+            self.ssh.set_missing_host_key_policy(paramiko.RejectPolicy())
+            kwargs={'hostname':p['host'],'port':int(p.get('port',22)),'username':p['username'],
+                    'timeout':timeout,'banner_timeout':timeout,'auth_timeout':timeout,
+                    'channel_timeout':timeout,'allow_agent':False,'look_for_keys':False}
+            if p.get('key_file'):
+                kwargs['key_filename']=p['key_file']
+                kwargs['passphrase']=secret(p,optional=True)
+            else: kwargs['password']=secret(p)
+            self.ssh.connect(**kwargs)
+            self.sftp=self.ssh.open_sftp()
+            self.sftp.get_channel().settimeout(timeout if '_timeout' in p else 30)
+        except Exception:
+            self.ssh.close()
+            raise
     def __enter__(self): return self
-    def __exit__(self,*args): self.sftp.close(); self.ssh.close()
+    def __exit__(self,*args):
+        try: self.sftp.close()
+        finally: self.ssh.close()
     def check_root(self,path):
         # Reject symlinks in every ancestor to avoid writing outside the configured tree.
         acc=''

@@ -1,8 +1,70 @@
 """Local preview with optional transfers configured by Instatic."""
-import json, os, re, secrets, time
+import contextlib, ftplib, json, os, re, secrets, ssl, time
 import http.server, logging, shutil, tempfile, threading, urllib.parse
 from pathlib import Path
 import deploy
+
+@contextlib.contextmanager
+def connection_profile(r):
+    """Validate the same target for tests and transfers, without reading any local credentials."""
+    proto=r['protocol']
+    if proto not in ('ftp','ftps','sftp'): raise deploy.DeployError('Invalid protocol')
+    port=r['port'] or (22 if proto=='sftp' else 21)
+    if type(port) is not int or not 1<=port<=65535: raise deploy.DeployError('Invalid port')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*',r['host']):
+        raise deploy.DeployError('Enter a server hostname without scheme or path')
+    target={k:r[k] for k in ('protocol','host','username','remote_root')}
+    target['port']=port
+    target['id']='gui-'+deploy.digest(json.dumps(target,sort_keys=True).encode())[:24]
+    target['_password']=r.get('password','')
+    target.update({k:r.get(k) is True for k in ('allow_insecure_ftp','passive','delete_managed')})
+    if not target['_password'] and not (proto=='sftp' and r.get('ssh_key')):
+        raise deploy.DeployError('Enter a password or SSH key')
+    if proto!='sftp':
+        yield deploy.validate_profile(target)
+        return
+    if not r.get('known_hosts','').strip(): raise deploy.DeployError('Verified SFTP host key required')
+    try: import paramiko
+    except ImportError: raise deploy.DeployError('Rebuild deploy with the SFTP image') from None
+    with tempfile.TemporaryDirectory(dir='/tmp' if os.name=='posix' else None) as td:
+        for k,field in [('known_hosts','known_hosts'),('ssh_key','key_file')]:
+            if r.get(k):
+                path=Path(td)/k
+                path.write_text(r[k].strip()+chr(10),encoding='utf-8')
+                target[field]=str(path)
+        yield deploy.validate_profile(target)
+
+
+def check_connection(r):
+    """Return a fixed result code only. Never invoke sync, upload, mkdir or delete."""
+    stage='invalid'
+    try:
+        proto=r['protocol']
+        if proto=='ftp' and r.get('allow_insecure_ftp') is not True: return 'insecure'
+        if proto=='sftp':
+            if not r.get('known_hosts','').strip(): return 'host_key'
+            try: import paramiko
+            except ImportError: return 'sftp_missing'
+        with connection_profile(r) as target:
+            target['_timeout']=8
+            client=deploy.SFTPRemote if proto=='sftp' else deploy.FTPRemote
+            stage='connect'
+            with client(target) as remote:
+                stage='directory'
+                remote.check_root(target['remote_root'])
+                if proto=='sftp': remote.sftp.chdir(target['remote_root'])
+            return 'ok'
+    except ssl.SSLError: return 'tls'
+    except TimeoutError: return 'timeout'
+    except ftplib.error_perm as exc:
+        return 'auth' if str(exc).startswith('530') else stage
+    except Exception as exc:
+        if type(exc).__name__ in ('AuthenticationException','PasswordRequiredException','BadAuthenticationType'):
+            return 'auth'
+        if type(exc).__name__=='BadHostKeyException' or 'not found in known_hosts' in str(exc):
+            return 'host_key'
+        return stage
+
 
 class Local(deploy.Service):
     def _deploy(self,profile=None,force=False,export_dir=None):
@@ -38,39 +100,37 @@ class Local(deploy.Service):
     def transfer(self,site,files,c):
         if not c.get('paired') or not c.get('remote'):
             raise deploy.DeployError('Pair companion before enabling remote uploads')
-        r=c['remote']
-        proto=r['protocol']
-        if proto not in ('ftp','ftps','sftp'): raise deploy.DeployError('Invalid protocol')
-        port=r['port'] or (22 if proto=='sftp' else 21)
-        if type(port) is not int or not 1<=port<=65535: raise deploy.DeployError('Invalid port')
-        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*',r['host']):
-            raise deploy.DeployError('Enter a server hostname without scheme or path')
-        target={k:r[k] for k in ('protocol','host','username','remote_root')}
-        target['port']=port
-        target['id']='gui-'+deploy.digest(json.dumps(target,sort_keys=True).encode())[:24]
-        target['_password']=r.get('password','')
-        target.update({k:r.get(k) is True for k in ('allow_insecure_ftp','passive','delete_managed')})
-        if proto!='sftp':
-            return deploy.sync(target,site,files,self.state)
-        with tempfile.TemporaryDirectory(dir='/tmp') as td:
-            if not r.get('known_hosts','').strip(): raise deploy.DeployError('Verified SFTP host key required')
-            for k,field in [('known_hosts','known_hosts'),('ssh_key','key_file')]:
-                if r.get(k):
-                    path=Path(td)/k
-                    path.write_text(r[k].strip()+chr(10),encoding='utf-8')
-                    target[field]=str(path)
-            try: import paramiko
-            except ImportError: raise deploy.DeployError('Rebuild deploy with the SFTP image') from None
+        with connection_profile(c['remote']) as target:
             return deploy.sync(target,site,files,self.state)
 
-    def read_plugin(self):
+    def report_check(self, job, key, url):
+        # The test never enters the export queue or writes deployment state.
+        try:
+            code=check_connection(job['target'])
+            body=json.dumps({'id':job['id'],'code':code}).encode()
+            request=deploy.req.Request(url+'/test-result', data=body, headers={
+                'X-Companion-Key':key, 'Content-Type':'application/json'})
+            with deploy.OPENER.open(request,timeout=5) as response:
+                response.read(1024)
+        except Exception:
+            logging.warning('Could not deliver the connection test result')
+
+    def read_plugin(self, accept_check=False):
         key=(self.state/'pairing-key.txt').read_text().strip()
         if not re.fullmatch('[a-f0-9]{64}',key): raise ValueError('Pairing key invalid')
-        url=self.c['source_url']+'/admin/api/cms/plugins/staticdeploy.companion/runtime/export-settings'
-        request=deploy.req.Request(url,headers={'X-Companion-Key':key,'Cache-Control':'no-cache'})
+        url=self.c['source_url']+'/admin/api/cms/plugins/staticdeploy.companion/runtime'
+        headers={'X-Companion-Key':key,'Cache-Control':'no-cache'}
+        worker=getattr(self,'_check_thread',None)
+        if accept_check and (worker is None or not worker.is_alive()):
+            headers['X-Accept-Connection-Test']='1'
+        request=deploy.req.Request(url+'/export-settings',headers=headers)
         with deploy.OPENER.open(request,timeout=5) as response:
             if response.status!=200: raise ValueError('Plugin unavailable')
-            data=json.loads(response.read(65536))
+            data=json.loads(response.read(262144))
+        if 'X-Accept-Connection-Test' in headers and data.get('test_job'):
+            job=data.pop('test_job')
+            self._check_thread=threading.Thread(target=self.report_check,args=(job,key,url),daemon=True)
+            self._check_thread.start()
         options=validate_settings({k:data[k] for k in ('poll_seconds','settle_seconds','automatic','extra_public_files')})
         rules=data.get('robots_rules',deploy.DEFAULT_RULES)
         if not isinstance(rules,str) or len(rules.encode())>32768: raise ValueError('Invalid robots rules')
@@ -96,7 +156,7 @@ class Local(deploy.Service):
                 if now>=check:
                     check=now+10
                     try:
-                        new=self.read_plugin()
+                        new=self.read_plugin(accept_check=True)
                     except Exception as exc:
                         self.c.pop('remote',None)
                         self.c.update(remote_enabled=False,automatic=False)
