@@ -2,19 +2,37 @@
 
 ## Local Docker integration · 0.4.0 (experimental)
 
-With the matching local plugin installed, add the service from compose.local.example.yaml to your Instatic Compose project. Adjust the build context and bind paths for your checkout. The CMS service name must be instatic and its internal port 3001. Keep the network private. The output folder must be writable by UID 10001. Only the site subfolder is for publication. The parent contains private state and a pairing key.
+Use this companion with [Static Deploy 0.5.0](https://github.com/helmut-steiner/instatic-static-deploy-plugin) and Instatic 1.0.0 or later. An existing 0.4.0 local companion can keep using the same settings endpoint, pairing key and read-only uploads mount. The local integration runs entirely on a private Docker network with loopback access to the preview.
 
-The local process checks the plugin every 10 seconds, pauses on settings failure, and exports published content only. Inspect status.json for file sources and warnings, and effective-settings.json for non-secret settings. For remote transfers, enter the contents of pairing-key.txt into the plugin's pairing field. Restrict access to this file. The paired transfer configuration crosses the private Docker network over HTTP. Leave remote uploads off during setup.
+### Set up the preview
 
-On each export, valid CMS files take precedence. Fallbacks use the public origin for sitemap links and the configured robots rules. A CMS sitemap index is accepted. Standard square PNG favicons up to 256 px and ICO files work with Python alone. Pillow adds resizing and common raster formats. SVG rasterization is unsupported. Missing optional files produce warnings. Missing required assets still stop the export. If a previously uploaded file disappears, remote removal depends on the managed deletion option.
+1. Install the plugin's local ZIP and open **Static Deploy** in the top navigation. Enable **Automatic export** and leave **Upload after automatic export** off. For upgrades, see the [migration guide](https://github.com/helmut-steiner/instatic-static-deploy-plugin/blob/main/MIGRATION-1.0.md).
+2. Add the `deploy` service from [compose.local.example.yaml](compose.local.example.yaml) to the Instatic Compose project. Adjust the build context and bind paths. The local watcher expects the CMS service at `http://instatic:3001`. Its uploads mount must point at the CMS uploads folder and remain read-only. The output folder must be writable by UID 10001.
+3. Start the service with `docker compose up -d --build deploy`. For an existing stopped container, use `docker compose start deploy`. Check `docker compose ps` for the running CMS image and port bindings.
+4. After the site has a published version, visit [http://127.0.0.1:8787/](http://127.0.0.1:8787/) from the Docker host. In the editable Site workspace you can also choose **Open local static preview** from the dock or Spotlight. The preview can return 404 until the first successful export.
+
+The watcher polls plugin settings every ten seconds. If the settings endpoint becomes unavailable, it pauses exports and keeps the previous preview. When the endpoint recovers, it resumes according to the saved settings.
+
+| Path under the output directory | Contents |
+| --- | --- |
+| `site/` | The exported site. Publish only this subdirectory. |
+| `status.json` | Export result, file sources and warnings |
+| `effective-settings.json` | Applied non-secret options and pairing status |
+| `pairing-key.txt` | Private pairing key. Restrict access to this file. |
+
+If a previously working Docker Desktop installation loses access to a bind mount, stop the services and verify that the host and container see the same existing files before restarting. Avoid initializing a new database over an empty mount.
+
+The companion prefers valid CMS files. For missing optional files it can generate robots.txt and sitemap.xml using the configured public origin and rules. It accepts a CMS sitemap index. Python alone handles standard square PNG favicons up to 256 px and ICO files. Pillow adds resizing and common raster formats. SVG rasterization is unsupported. Missing optional files produce warnings. Missing required assets stop the export.
 
 ### Test a connection without deploying
 
-Open **Plugins > Static Deploy Companion > Settings** and fill in the transfer fields and companion pairing key. Leave uploads off during setup. Press **Test connection** before saving. This checks the current dialog values, even if automatic export and upload are both off. It does not save edits, queue an export, or check write permissions. A separate scheduled deployment already enabled in the saved settings is unaffected.
+Open **Static Deploy** in the top navigation. Enter the companion pairing key and a staging target, then select **Test connection**. The plugin tests the current draft without saving it. The check works with automatic export and uploads off. An already scheduled deployment continues independently, so leave uploads off during setup.
 
-The test logs in and checks access to the existing destination directory. FTP/explicit FTPS uses CWD. SFTP verifies the host key, checks each directory component, then changes directory. SFTP requires the Paramiko image and a verified known_hosts entry. No remote file or directory is created, modified, or deleted. Plain FTP requires explicit opt-in and sends credentials in clear text.
+The companion authenticates and checks the existing destination directory without creating, changing or deleting remote files. A successful check does not establish write access. FTP and explicit FTPS use `CWD`. SFTP checks the host key and each path component before changing directory. SFTP needs the Paramiko image and a verified `known_hosts` entry. Plain FTP requires explicit opt-in and transmits credentials in clear text.
 
-Only CMS users with plugins.configure can start a check and read its result. The request remains in plugin memory for up to 25 seconds while awaiting pickup. Only a companion presenting the matching key can claim it. After pickup, the plugin discards the draft credentials and waits up to 60 seconds for an authenticated result code. The settings poll normally takes up to 10 seconds. Keep the dialog open to see the result. Enter fresh credentials when changing servers, protocol, username, port, SSH host verification or pairing key. No saved password or private key is returned to the browser.
+Only CMS users with `plugins.configure` can start a check and read its result. A job waits in plugin memory for up to 25 seconds. Only the matching companion can claim it. After pickup, the plugin discards the draft credentials and waits up to 60 seconds for an authenticated result. Keep the page open during the check. The pairing key and transfer credentials cross the trusted private Docker network over HTTP.
+
+Choose **Save settings** to persist the draft. Changing the destination or pairing key can require re-entering the credentials. Enabling uploads and automatic export together can immediately overwrite remote files. Managed deletion is separately opt-in.
 
 ## Standalone CLI and webhook service · legacy configuration
 
@@ -199,7 +217,7 @@ Python 3.13 on Linux (or container). The FTP/FTPS client is Python's standard li
 python -m unittest discover -s tests -v
 ```
 
-The Python tests run a local fixture HTTP server and a simulated remote transfer adapter, covering asset discovery, pointer changes, public visibility, dynamic content rejection, missing assets, changed snapshots, path validation, incremental upload order, deletion opt-in and target identity. These are not end-to-end live Instatic/FTP/FTPS/SFTP tests. The Docker build, server TLS/SSH handshakes and live transfers still require verification. The companion plugin is separately tested with a mock SDK, not a live CMS. A separate staging deployment and review are prerequisites for production use.
+The tests cover local HTTP preview and exports, simulated transfer adapters, loopback FTP, connection checks and the managed deletion option. They exercise error handling for TLS and SSH using test doubles. Verify real transfers and permissions against a dedicated staging destination before enabling production uploads.
 
 Upstream references (reviewed December 12, 2026):
 
